@@ -10,7 +10,7 @@ from tkinter import ttk
 
 root = Tk()
 root.title("Bulk Copy")
-root.geometry("700x360")
+root.geometry("700x450")
 root.minsize(600, 260)
 
 status_text = Text(root, wrap="word", height=12)
@@ -24,7 +24,10 @@ progress_label = ttk.Label(root, text="Progress")
 progress_label.pack(anchor="w", padx=10, pady=(8, 2))
 
 progress_bar = ttk.Progressbar(root, orient="horizontal", mode="determinate")
-progress_bar.pack(fill="x", padx=10, pady=(0, 10))
+progress_bar.pack(fill="x", padx=10, pady=(0, 6))
+
+progress_status_label = ttk.Label(root, text="")
+progress_status_label.pack(anchor="w", padx=10, pady=(0, 10))
 
 
 def append_status(message: str) -> None:
@@ -32,6 +35,13 @@ def append_status(message: str) -> None:
     status_text.insert(END, message + "\n")
     status_text.see(END)
     status_text.config(state="disabled")
+    root.update_idletasks()
+
+
+def update_progress_status(copied_count: int, total_files: int) -> None:
+    if total_files <= 0:
+        return
+    progress_status_label.config(text=f"{copied_count} files out of {total_files} completed.")
     root.update_idletasks()
 
 
@@ -97,6 +107,9 @@ def copy_diff_files(diff_df: pd.DataFrame, source_root: Path, destination_root: 
             progress['value'] = copied_count
             root.update_idletasks()
 
+        if copied_count % 1000 == 0 or copied_count == total_files:
+            update_progress_status(copied_count, total_files)
+
     return copied_count
 
 
@@ -118,15 +131,15 @@ if not destination_path:
 original = Path(original_path)
 destination = Path(destination_path)
 
-append_status("Scanning the origin folder...")
+append_status("\nScanning the origin folder...")
 append_status(str(original))
 df_orig = catalog_folder(original)
 
-append_status("Scanning the destination folder...")
+append_status("\nScanning the destination folder...")
 append_status(str(destination))
 df_dest = catalog_folder(destination)
 
-append_status("Comparing the two folders...")
+append_status("\nComparing the two folders...")
 merged = df_orig.merge(df_dest, on='relative_path', how='outer',
                     suffixes=('_orig', '_dest'), indicator=True)
 
@@ -139,7 +152,7 @@ total_files_to_copy = len(copy_candidates)
 total_size_bytes = copy_candidates['size_bytes_orig'].sum()
 total_size_mb = round(total_size_bytes / (1024 * 1024), 6)
 
-append_status(f"Total files to copy: {total_files_to_copy}")
+append_status(f"\nTotal files to copy: {total_files_to_copy}")
 append_status(f"Total size to copy: {total_size_mb} MB")
 
 script_dir = Path(__file__).resolve().parent
@@ -169,13 +182,13 @@ same_files.to_sql("03-same_files", conn, if_exists="replace", index=False)
 diff_files.to_sql("04-diff_files", conn, if_exists="replace", index=False)
 conn.close()
 
-append_status("Copying differing files into the destination folder...")
+append_status("\nCopying differing files into the destination folder...")
 copied_count = copy_diff_files(copy_candidates, original, destination, progress_bar)
-append_status(f"Copied {copied_count} file(s) to the destination folder.")
+append_status(f"\nCopied {copied_count} file(s) to the destination folder.")
 
-append_status("Results saved to:")
+append_status("\nResults saved to:")
 append_status(f"- SQLite database: {db_path}")
-append_status("Done.")
+append_status("\nCompleted.")
 
 root.mainloop()
 
