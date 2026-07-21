@@ -4,7 +4,7 @@ import sqlite3
 import sys
 from pathlib import Path
 import pandas as pd
-from tkinter import END, Scrollbar, Text, Tk, filedialog, messagebox
+from tkinter import END, Scrollbar, Text, Tk, filedialog
 from tkinter import ttk
 
 
@@ -35,14 +35,24 @@ def append_status(message: str) -> None:
     status_text.insert(END, message + "\n")
     status_text.see(END)
     status_text.config(state="disabled")
+    status_text.update_idletasks()
     root.update_idletasks()
+    root.update()
+
+
+def show_error_and_exit(message: str) -> None:
+    append_status(f"Error: {message}")
+    root.update_idletasks()
+    root.destroy()
+    sys.exit(1)
 
 
 def update_progress_status(copied_count: int, total_files: int) -> None:
     if total_files <= 0:
         return
-    progress_status_label.config(text=f"{copied_count} files out of {total_files} completed.")
-    root.update_idletasks()
+    if copied_count % 1000 == 0 or copied_count == total_files:
+        progress_status_label.config(text=f"{copied_count} of {total_files} files copied")
+        root.update_idletasks()
 
 
 def on_close() -> None:
@@ -116,79 +126,82 @@ def copy_diff_files(diff_df: pd.DataFrame, source_root: Path, destination_root: 
 #  original = Path(input("Enter the path of the origin folder: ").strip())
 #  destination = Path(input("Enter the path of the destination folder: ").strip())
 
-original_path = filedialog.askdirectory(title="Select Original Folder", parent=root)
-if not original_path:
-    messagebox.showerror("Error", "No original folder selected.", parent=root)
-    root.destroy()
-    sys.exit(1)
-
-destination_path = filedialog.askdirectory(title="Select Destination Folder", parent=root)
-if not destination_path:
-    messagebox.showerror("Error", "No destination folder selected.", parent=root)
-    root.destroy()
-    sys.exit(1)
-
-original = Path(original_path)
-destination = Path(destination_path)
-
-append_status("\nScanning the origin folder...")
-append_status(str(original))
-df_orig = catalog_folder(original)
-
-append_status("\nScanning the destination folder...")
-append_status(str(destination))
-df_dest = catalog_folder(destination)
-
-append_status("\nComparing the two folders...")
-merged = df_orig.merge(df_dest, on='relative_path', how='outer',
-                    suffixes=('_orig', '_dest'), indicator=True)
-
-same_files = merged[merged['_merge'] == 'both']
-diff_files = merged[merged['_merge'] != 'both']
-
-copy_candidates = diff_files[diff_files['absolute_path_orig'].notna()].copy()
-
-total_files_to_copy = len(copy_candidates)
-total_size_bytes = copy_candidates['size_bytes_orig'].sum()
-total_size_mb = round(total_size_bytes / (1024 * 1024), 6)
-
-append_status(f"\nTotal files to copy: {total_files_to_copy}")
-append_status(f"Total size to copy: {total_size_mb} MB")
-
-script_dir = Path(__file__).resolve().parent
-db_path = script_dir / "bulk_copy_results.db"
-temp_db_path = script_dir / "bulk_copy_results.tmp.db"
-
-if temp_db_path.exists():
-    temp_db_path.unlink()
-
-#  Create the SQLite3 db file if it doesn't exist.
-db_path = Path("Files Copied.db")
-#  db_path.parent.mkdir(parents=True, exist_ok=True)
-
-conn = sqlite3.connect(db_path)
 try:
-    # write here
-    conn.execute("CREATE TABLE IF NOT EXISTS test (id INTEGER)")
-    conn.commit()
-finally:
+    append_status("Select the Origin Folder.")
+    original_path = filedialog.askdirectory(title="Select the Origin Folder", parent=root)
+    if not original_path:
+        show_error_and_exit("No original folder selected.")
+
+    append_status("Select the Destination Folder.")
+    destination_path = filedialog.askdirectory(title="Select the Destination Folder", parent=root)
+    if not destination_path:
+        show_error_and_exit("No destination folder selected.")
+
+    original = Path(original_path)
+    destination = Path(destination_path)
+
+    append_status("\nScanning the Origin Folder...")
+    append_status(str(original))
+    df_orig = catalog_folder(original)
+
+    append_status("\nScanning the Destination Folder...")
+    append_status(str(destination))
+    df_dest = catalog_folder(destination)
+
+    append_status("\nComparing the two folders...")
+    merged = df_orig.merge(df_dest, on='relative_path', how='outer',
+                        suffixes=('_orig', '_dest'), indicator=True)
+
+    same_files = merged[merged['_merge'] == 'both']
+    diff_files = merged[merged['_merge'] != 'both']
+
+    copy_candidates = diff_files[diff_files['absolute_path_orig'].notna()].copy()
+
+    total_files_to_copy = len(copy_candidates)
+    total_size_bytes = copy_candidates['size_bytes_orig'].sum()
+    total_size_mb = round(total_size_bytes / (1024 * 1024), 6)
+
+    append_status(f"\nTotal files to copy: {total_files_to_copy}")
+    append_status(f"Total size to copy: {total_size_mb} MB")
+
+    script_dir = Path(__file__).resolve().parent
+    db_path = script_dir / "bulk_copy_results.db"
+    temp_db_path = script_dir / "bulk_copy_results.tmp.db"
+
+    if temp_db_path.exists():
+        temp_db_path.unlink()
+
+    #  Create the SQLite3 db file if it doesn't exist.
+    db_path = Path("Files Copied.db")
+    #  db_path.parent.mkdir(parents=True, exist_ok=True)
+
+    conn = sqlite3.connect(db_path)
+    try:
+        # write here
+        conn.execute("CREATE TABLE IF NOT EXISTS test (id INTEGER)")
+        conn.commit()
+    finally:
+        conn.close()
+
+    # 1) Connect to the SQLite database
+    conn = sqlite3.connect("Files Copied.db")
+    df_orig.to_sql("01-orgin_files", conn, if_exists="replace", index=False)
+    df_dest.to_sql("02-dest_files", conn, if_exists="replace", index=False)
+    same_files.to_sql("03-same_files", conn, if_exists="replace", index=False)
+    diff_files.to_sql("04-diff_files", conn, if_exists="replace", index=False)
     conn.close()
 
-# 1) Connect to the SQLite database
-conn = sqlite3.connect("Files Copied.db")
-df_orig.to_sql("01-orgin_files", conn, if_exists="replace", index=False)
-df_dest.to_sql("02-dest_files", conn, if_exists="replace", index=False)
-same_files.to_sql("03-same_files", conn, if_exists="replace", index=False)
-diff_files.to_sql("04-diff_files", conn, if_exists="replace", index=False)
-conn.close()
+    progress_status_label.config(text="Copying from Origin to Destination")
+    root.update_idletasks()
+    append_status("\nCopying from Origin to Destination...")
+    copied_count = copy_diff_files(copy_candidates, original, destination, progress_bar)
+    append_status(f"\nCopied {copied_count} file(s) to the destination folder.")
 
-append_status("\nCopying differing files into the destination folder...")
-copied_count = copy_diff_files(copy_candidates, original, destination, progress_bar)
-append_status(f"\nCopied {copied_count} file(s) to the destination folder.")
-
-append_status("\nResults saved to:")
-append_status(f"- SQLite database: {db_path}")
-append_status("\nCompleted.")
+    append_status("\nResults saved to:")
+    append_status(f"- SQLite database: {db_path}")
+    append_status("\nCompleted.")
+except Exception as exc:
+    show_error_and_exit(str(exc))
 
 root.mainloop()
 
